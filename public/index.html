@@ -3,41 +3,122 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-<title>Starmap</title>
+<title>Starmap // Orbital Telemetry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
 <style>
   :root {
     --accent: #6df0ff;
     --accent-dim: rgba(109, 240, 255, 0.35);
-    --hud-bg: linear-gradient(180deg, rgba(7, 14, 22, 0.55), rgba(6, 11, 18, 0.35));
+    --accent-glow: rgba(109, 240, 255, 0.55);
+    --amber: #ffb347;
+    --amber-dim: rgba(255, 179, 71, 0.42);
+    --amber-glow: rgba(255, 179, 71, 0.55);
+    --hud-bg: linear-gradient(180deg, rgba(6, 14, 24, 0.68), rgba(5, 10, 18, 0.44));
+    --font-display: 'Orbitron', ui-monospace, Menlo, monospace;
+    --font-hud: 'Share Tech Mono', ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --font-code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   }
-  html, body { margin: 0; padding: 0; height: 100%; background: #05060d; overflow: hidden;
-    font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; color: #d6f5ff;
-    overscroll-behavior: none; }
+
+  html, body {
+    margin: 0; padding: 0; height: 100%; background: #05060d; overflow: hidden;
+    font-family: var(--font-hud); color: #d6f5ff;
+    overscroll-behavior: none;
+  }
   #cosmos { display: block; width: 100vw; height: 100vh; cursor: grab; touch-action: none; }
   #cosmos.dragging { cursor: grabbing; }
 
+  /* Custom subtle tactical scrollbars */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: rgba(5, 10, 18, 0.5); }
+  ::-webkit-scrollbar-thumb { background: var(--accent-dim); }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
   /* ---- Mobile onboarding: suggest landscape + entering fullscreen ---- */
-  #mobileGate { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center;
-    background: rgba(5,6,13,0.92); backdrop-filter: blur(4px); }
+  #mobileGate {
+    position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center;
+    background: rgba(5, 6, 13, 0.92); backdrop-filter: blur(4px);
+  }
   #mobileGate.show { display: flex; }
-  .gate-card { position: relative; max-width: 300px; text-align: center; padding: 22px 24px;
+  .gate-card {
+    position: relative; max-width: 310px; text-align: center; padding: 22px 24px;
     background: var(--hud-bg); border: 1px solid var(--accent-dim);
     clip-path: polygon(0 14px, 14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
-    box-shadow: 0 0 30px rgba(109,240,255,0.1); }
-  .gate-title { font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent);
-    text-shadow: 0 0 8px rgba(109,240,255,0.5); margin: 0 0 8px; }
+    box-shadow: 0 0 30px rgba(109, 240, 255, 0.12), inset 0 0 24px rgba(109, 240, 255, 0.04);
+  }
+  .gate-title {
+    font-family: var(--font-display); font-size: 12px; letter-spacing: 2.2px; text-transform: uppercase;
+    color: var(--accent); text-shadow: 0 0 10px var(--accent-glow); margin: 0 0 8px;
+  }
   .gate-sub { font-size: 11.5px; color: #8fb8c2; line-height: 1.6; margin: 0 0 18px; }
-  .gate-card button { display: block; width: 100%; box-sizing: border-box; padding: 10px;
-    background: rgba(109,240,255,0.06); border: 1px solid var(--accent-dim); color: #d6f5ff;
-    font-family: inherit; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; cursor: pointer; }
+  .gate-card button {
+    display: block; width: 100%; box-sizing: border-box; padding: 10px;
+    background: rgba(109, 240, 255, 0.06); border: 1px solid var(--accent-dim); color: #d6f5ff;
+    font-family: var(--font-hud); font-size: 12px; letter-spacing: 1.4px; text-transform: uppercase; cursor: pointer;
+    transition: border-color .2s ease, color .2s ease, background .2s ease;
+  }
   .gate-card button + button { margin-top: 8px; background: none; border-color: transparent; color: #6f97a0; font-size: 11px; }
-  #gateEnter:hover { border-color: var(--accent); color: var(--accent); }
+  #gateEnter:hover { border-color: var(--accent); color: var(--accent); background: rgba(109, 240, 255, 0.12); }
 
   /* Full-screen scanlines + vignette, purely decorative, doesn't block interaction */
-  #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 3; mix-blend-mode: screen;
+  #overlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 3; mix-blend-mode: screen;
     background:
-      repeating-linear-gradient(0deg, rgba(140,220,255,0.025) 0px, rgba(140,220,255,0.025) 1px, transparent 1px, transparent 3px),
-      radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%);
+      repeating-linear-gradient(0deg, rgba(140, 220, 255, 0.022) 0px, rgba(140, 220, 255, 0.022) 1px, transparent 1px, transparent 3px),
+      radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 56%, rgba(0, 0, 0, 0.58) 100%);
+  }
+
+  /* ---- Viewport Tactical Corner Brackets ---- */
+  #hudFrame {
+    position: fixed; inset: 10px; pointer-events: none; z-index: 4;
+    opacity: 0.72; transition: opacity .45s ease;
+  }
+  body.hud-idle #hudFrame { opacity: 0.28; }
+  .corner {
+    position: absolute; width: 28px; height: 28px;
+    border-color: var(--accent-dim); border-style: solid; border-width: 0;
+  }
+  .corner::after {
+    content: ''; position: absolute; width: 6px; height: 6px;
+    border-color: var(--accent); border-style: solid; border-width: 0;
+    box-shadow: 0 0 8px var(--accent-glow);
+  }
+  .corner.tl { top: 0; left: 0; border-top-width: 1px; border-left-width: 1px; }
+  .corner.tl::after { top: -1px; left: -1px; border-top-width: 2px; border-left-width: 2px; }
+  .corner.tr { top: 0; right: 0; border-top-width: 1px; border-right-width: 1px; }
+  .corner.tr::after { top: -1px; right: -1px; border-top-width: 2px; border-right-width: 2px; }
+  .corner.bl { bottom: 0; left: 0; border-bottom-width: 1px; border-left-width: 1px; }
+  .corner.bl::after { bottom: -1px; left: -1px; border-bottom-width: 2px; border-left-width: 2px; }
+  .corner.br { bottom: 0; right: 0; border-bottom-width: 1px; border-right-width: 1px; }
+  .corner.br::after { bottom: -1px; right: -1px; border-bottom-width: 2px; border-right-width: 2px; }
+
+  /* ---- Non-blocking Boot Holographic Scan Sweep ---- */
+  #bootScan {
+    position: fixed; inset: 0; pointer-events: none; z-index: 20; overflow: hidden;
+    animation: bootFadeOut 0.9s ease-out forwards;
+  }
+  #bootScan::before {
+    content: ''; position: absolute; left: 0; right: 0; top: -40px; height: 40px;
+    background: linear-gradient(180deg, transparent, rgba(109, 240, 255, 0.22) 85%, rgba(109, 240, 255, 0.85) 100%);
+    box-shadow: 0 2px 18px var(--accent-glow);
+    animation: hudBootScan 0.82s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+  }
+  @keyframes hudBootScan {
+    0% { transform: translateY(0); opacity: 0.95; }
+    100% { transform: translateY(105vh); opacity: 0; }
+  }
+  @keyframes bootFadeOut {
+    0%, 75% { opacity: 1; }
+    100% { opacity: 0; visibility: hidden; }
+  }
+  @keyframes hudFadeIn {
+    0% { opacity: 0; transform: translateY(-6px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pulseLed {
+    0%, 100% { opacity: 1; box-shadow: 0 0 6px currentColor; }
+    50% { opacity: 0.4; box-shadow: 0 0 2px currentColor; }
   }
 
   /* ---- Shared HUD panel: clipped corners, translucent, glowing thin border ---- */
@@ -47,87 +128,190 @@
     border: 1px solid var(--accent-dim);
     clip-path: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
     padding: 10px 14px 12px;
-    backdrop-filter: blur(3px);
-    box-shadow: 0 0 18px rgba(109,240,255,0.05), inset 0 0 30px rgba(109,240,255,0.03);
-    opacity: 0.62;
+    backdrop-filter: blur(4px);
+    box-shadow: 0 0 20px rgba(109, 240, 255, 0.06), inset 0 0 30px rgba(109, 240, 255, 0.03);
+    opacity: 0.72;
     transition: opacity .3s ease, border-color .3s ease, box-shadow .3s ease;
   }
-  .hud-panel:hover { opacity: 1; border-color: rgba(109,240,255,0.7); box-shadow: 0 0 22px rgba(109,240,255,0.15); }
+  .hud-panel:hover {
+    opacity: 1; border-color: rgba(109, 240, 255, 0.75);
+    box-shadow: 0 0 24px rgba(109, 240, 255, 0.16), inset 0 0 24px rgba(109, 240, 255, 0.05);
+  }
   .hud-panel::before {
-    content: ''; position: absolute; top: 0; left: 14px; width: 34px; height: 1px;
-    background: var(--accent); box-shadow: 0 0 6px var(--accent); opacity: 0.8;
+    content: ''; position: absolute; top: 0; left: 14px; width: 38px; height: 1px;
+    background: var(--accent); box-shadow: 0 0 8px var(--accent); opacity: 0.85;
+  }
+  .hud-panel::after {
+    content: ''; position: absolute; bottom: 0; right: 14px; width: 20px; height: 1px;
+    background: var(--accent-dim); opacity: 0.75;
   }
 
-  #hud { position: fixed; top: 14px; left: 14px; z-index: 5; display: flex; flex-direction: column; gap: 10px; max-width: 300px;
-    transition: opacity .4s ease; }
+  .hud-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding-bottom: 6px; margin-bottom: 7px;
+    border-bottom: 1px solid rgba(109, 240, 255, 0.16);
+  }
+  .hud-mod {
+    font-family: var(--font-display); font-size: 9px; letter-spacing: 1.8px;
+    color: rgba(109, 240, 255, 0.7); text-transform: uppercase;
+  }
+  .status-dot {
+    display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+    color: var(--accent); background: currentColor;
+    animation: pulseLed 2.4s ease-in-out infinite;
+    flex-shrink: 0;
+  }
+  .status-dot.amber { color: var(--amber); }
+
+  #hud {
+    position: fixed; top: 18px; left: 18px; z-index: 5;
+    display: flex; flex-direction: column; gap: 10px; max-width: 296px;
+    transition: opacity .4s ease;
+    animation: hudFadeIn 0.6s ease-out 0.15s both;
+  }
   #hud.idle:not(:hover) { opacity: 0.16; }
 
-  .title { font-size: 11px; font-weight: 600; letter-spacing: 2px; margin: 0 0 6px; color: var(--accent);
-    text-transform: uppercase; text-shadow: 0 0 8px rgba(109,240,255,0.5); }
-  .sub { font-size: 11px; color: #7fa3ad; margin: 0; letter-spacing: 0.3px; }
+  .title {
+    font-family: var(--font-display); font-size: 11px; font-weight: 700; letter-spacing: 2.2px;
+    margin: 0; color: var(--accent); text-transform: uppercase;
+    text-shadow: 0 0 8px var(--accent-glow);
+  }
+  .sub { font-size: 11px; color: #8ab4bf; margin: 0; letter-spacing: 0.4px; }
 
-  #search { width: 100%; box-sizing: border-box; margin-top: 8px; padding: 6px 8px; border: none;
-    border-bottom: 1px solid var(--accent-dim); background: rgba(109,240,255,0.05); color: #d6f5ff; font-size: 12px;
-    font-family: inherit; outline: none; }
-  #search:focus { border-color: var(--accent); background: rgba(109,240,255,0.09); }
-  #search::placeholder { color: #4d6b73; }
+  #search {
+    width: 100%; box-sizing: border-box; margin-top: 8px; padding: 6px 8px; border: none;
+    border-bottom: 1px solid var(--accent-dim); background: rgba(109, 240, 255, 0.05);
+    color: #d6f5ff; font-size: 12px; font-family: var(--font-hud); outline: none;
+    letter-spacing: 0.4px; transition: border-color .2s ease, background .2s ease;
+  }
+  #search:focus { border-color: var(--accent); background: rgba(109, 240, 255, 0.1); }
+  #search::placeholder { color: #547780; }
 
-  #legend { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; max-height: 140px; overflow-y: auto; }
-  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: #8fb8c2; letter-spacing: 0.2px; }
+  #legend { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 4px; max-height: 130px; overflow-y: auto; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: #8fb8c2; letter-spacing: 0.3px; }
   .dot { width: 7px; height: 7px; display: inline-block; box-shadow: 0 0 5px currentColor; }
-  #stats { font-size: 10.5px; color: #547079; margin-top: 6px; line-height: 1.6; letter-spacing: 0.3px; }
+  #stats { font-size: 10.5px; color: #6c929c; margin-top: 6px; line-height: 1.5; letter-spacing: 0.4px; font-variant-numeric: tabular-nums; }
 
-  #soundToggle, #handToggle { width: 100%; box-sizing: border-box; margin-top: 10px; padding: 6px 8px;
-    background: rgba(109,240,255,0.05); border: 1px solid var(--accent-dim); color: #8fb8c2;
-    font-family: inherit; font-size: 10.5px; letter-spacing: 1px; text-transform: uppercase;
-    cursor: pointer; transition: all .2s ease; }
-  #soundToggle:hover, #handToggle:hover { border-color: var(--accent); color: var(--accent); background: rgba(109,240,255,0.09); }
-  #soundToggle.on, #handToggle.on { color: var(--accent); border-color: var(--accent); text-shadow: 0 0 6px rgba(109,240,255,0.6); }
+  #soundToggle, #handToggle, #helpToggle {
+    width: 100%; box-sizing: border-box; margin-top: 8px; padding: 6px 8px;
+    background: rgba(109, 240, 255, 0.05); border: 1px solid var(--accent-dim); color: #8fb8c2;
+    font-family: var(--font-hud); font-size: 10.5px; letter-spacing: 1.1px; text-transform: uppercase;
+    text-align: left; cursor: pointer; transition: all .2s ease;
+  }
+  #soundToggle:hover, #handToggle:hover, #helpToggle:hover {
+    border-color: var(--accent); color: var(--accent); background: rgba(109, 240, 255, 0.1);
+  }
+  #soundToggle.on, #handToggle.on, #helpToggle.on {
+    color: var(--accent); border-color: var(--accent); background: rgba(109, 240, 255, 0.1);
+    text-shadow: 0 0 6px var(--accent-glow);
+  }
 
-  #handPreview { position: fixed; right: 14px; bottom: 14px; z-index: 5; padding: 6px; display: none; }
+  /* ---- Top-right Live Orbital Telemetry Bar ---- */
+  #telemetry {
+    position: fixed; top: 18px; right: 18px; z-index: 5; width: 228px;
+    pointer-events: none; font-variant-numeric: tabular-nums;
+    animation: hudFadeIn 0.6s ease-out 0.25s both;
+    transition: opacity .35s ease, transform .3s ease;
+  }
+  body.hud-idle #telemetry { opacity: 0.30; }
+  body.panel-open #telemetry { opacity: 0; transform: translateX(12px); }
+  .tele-badge {
+    font-family: var(--font-display); font-size: 9px; letter-spacing: 1.2px;
+    padding: 1px 6px; border: 1px solid var(--accent-dim); color: var(--accent);
+    background: rgba(109, 240, 255, 0.08);
+  }
+  .tele-badge.amber {
+    border-color: var(--amber-dim); color: var(--amber);
+    background: rgba(255, 179, 71, 0.12); text-shadow: 0 0 6px var(--amber-glow);
+  }
+  .tele-grid {
+    display: grid; grid-template-columns: 52px 1fr; gap: 4px 8px;
+    font-size: 10.5px; line-height: 1.35;
+  }
+  .tele-k { color: #5b818c; letter-spacing: 1px; }
+  .tele-v { color: #d6f5ff; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tele-v.locked { color: var(--amber); text-shadow: 0 0 6px var(--amber-glow); }
+
+  #handPreview { position: fixed; right: 18px; bottom: 18px; z-index: 5; padding: 8px; display: none; }
   #handPreview.show { display: block; }
-  #handPreview canvas { display: block; width: 220px; height: 165px; background: #05060d; }
+  #handPreview canvas { display: block; width: 220px; height: 165px; background: #05060d; border: 1px solid rgba(109, 240, 255, 0.2); }
 
   #hint {
     display: none;
-    position: fixed; bottom: 14px; left: 14px; z-index: 5; font-size: 10.5px; color: #6f97a0;
-    padding: 6px 12px; letter-spacing: 0.3px; max-width: 320px;
-    background: var(--hud-bg); border: 1px solid var(--accent-dim);
+    position: fixed; bottom: 18px; left: 18px; z-index: 5; font-size: 10.5px; color: #7fa8b2;
+    padding: 8px 12px; letter-spacing: 0.4px; max-width: 330px; line-height: 1.5;
+    background: var(--hud-bg); border: 1px solid var(--accent-dim); backdrop-filter: blur(4px);
     clip-path: polygon(0 8px, 8px 0, 100% 0, 100% 100%, 8px 100%, 0 calc(100% - 8px));
   }
   #hint.show { display: block; }
 
-  #panel { position: fixed; top: 0; right: 0; width: 380px; max-width: 90vw; height: 100vh;
-    background: linear-gradient(180deg, rgba(6,11,18,0.92), rgba(5,9,15,0.97));
-    border-left: 1px solid var(--accent-dim); box-shadow: -12px 0 32px rgba(0,0,0,0.5), inset 0 0 40px rgba(109,240,255,0.02);
-    transform: translateX(100%); transition: transform 0.2s ease; z-index: 10; overflow-y: auto;
-    padding: 20px 18px; box-sizing: border-box; }
+  /* ---- Right Target Dossier / Detail Drawer ---- */
+  #panel {
+    position: fixed; top: 0; right: 0; width: 396px; max-width: 92vw; height: 100vh;
+    background: linear-gradient(180deg, rgba(6, 12, 20, 0.94), rgba(4, 8, 15, 0.98));
+    border-left: 1px solid var(--accent-dim);
+    box-shadow: -14px 0 36px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(109, 240, 255, 0.03);
+    transform: translateX(100%); transition: transform 0.22s ease; z-index: 10; overflow-y: auto;
+    padding: 18px 18px 24px; box-sizing: border-box;
+  }
   #panel.open { transform: translateX(0); }
-  #panel::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
-    background: var(--accent); box-shadow: 0 0 10px var(--accent); opacity: 0.7; }
-  #panel h2 { font-size: 14px; margin: 0 0 4px; word-break: break-all; color: var(--accent); letter-spacing: 0.5px; }
-  #panel .meta { font-size: 11px; color: #6f97a0; margin-bottom: 14px; letter-spacing: 0.3px; }
-  #panel .close { position: absolute; top: 14px; right: 16px; cursor: pointer; color: #6f97a0; font-size: 16px;
-    background: none; border: 1px solid var(--accent-dim); width: 26px; height: 26px; line-height: 1; }
-  #panel .close:hover { color: var(--accent); border-color: var(--accent); }
-  #panel pre { background: rgba(109,240,255,0.04); border: 1px solid var(--accent-dim); padding: 10px;
-    font-size: 11px; line-height: 1.5; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
-  #panel h3 { font-size: 10.5px; color: var(--accent); margin: 16px 0 6px; text-transform: uppercase; letter-spacing: 1.5px;
-    opacity: 0.8; }
+  #panel::before {
+    content: ''; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: var(--accent); box-shadow: 0 0 12px var(--accent); opacity: 0.8;
+  }
+  .panel-header-tag {
+    display: flex; align-items: center; gap: 7px;
+    font-family: var(--font-display); font-size: 9px; letter-spacing: 1.8px;
+    color: var(--amber); text-transform: uppercase; margin-bottom: 10px;
+    padding-bottom: 7px; border-bottom: 1px solid rgba(255, 179, 71, 0.22);
+  }
+  #panel h2 {
+    font-family: var(--font-display); font-size: 13.5px; margin: 0 0 6px; word-break: break-all;
+    color: var(--accent); letter-spacing: 0.8px; text-shadow: 0 0 8px var(--accent-glow);
+    padding-right: 32px;
+  }
+  #panel .meta {
+    font-size: 10.5px; color: #82abb5; margin-bottom: 14px; letter-spacing: 0.4px;
+    padding: 6px 8px; background: rgba(109, 240, 255, 0.04); border: 1px solid rgba(109, 240, 255, 0.16);
+    font-variant-numeric: tabular-nums; line-height: 1.5;
+  }
+  #panel .close {
+    position: absolute; top: 14px; right: 16px; cursor: pointer; color: #7fa8b2; font-size: 14px;
+    font-family: var(--font-hud); background: rgba(109, 240, 255, 0.05);
+    border: 1px solid var(--accent-dim); width: 26px; height: 26px; line-height: 1;
+    transition: all .2s ease;
+  }
+  #panel .close:hover { color: var(--amber); border-color: var(--amber); background: rgba(255, 179, 71, 0.08); }
+  #panel pre {
+    font-family: var(--font-code); background: rgba(109, 240, 255, 0.035);
+    border: 1px solid rgba(109, 240, 255, 0.22); padding: 10px;
+    font-size: 11px; line-height: 1.5; overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  #panel h3 {
+    font-family: var(--font-display); font-size: 10px; color: var(--accent); margin: 16px 0 6px;
+    text-transform: uppercase; letter-spacing: 1.6px; opacity: 0.9;
+    border-left: 2px solid var(--accent); padding-left: 8px;
+  }
   .diff-add { color: #7ee787; }
   .diff-del { color: #ff7b72; }
   .diff-hunk { color: #6e7cff; }
 
   /* ---- Mobile landscape: vertical space is tight, tighten up the HUD ---- */
   @media (max-height: 480px) {
-    #hud { max-width: 220px; gap: 6px; top: 8px; left: 8px; }
+    #hudFrame { inset: 5px; }
+    .corner { width: 16px; height: 16px; }
+    #hud { max-width: 215px; gap: 6px; top: 10px; left: 10px; }
     .hud-panel { padding: 6px 10px 8px; }
-    .title { font-size: 10px; margin-bottom: 4px; }
-    #legend { max-height: 64px; }
+    .hud-header { padding-bottom: 4px; margin-bottom: 5px; }
+    .title { font-size: 9.5px; }
+    #legend { max-height: 58px; }
     #stats { margin-top: 4px; }
-    #hint { font-size: 9px; padding: 4px 8px; bottom: 8px; left: 8px; max-width: 60vw; }
+    #soundToggle, #handToggle, #helpToggle { margin-top: 5px; padding: 4px 6px; font-size: 9.5px; }
+    #telemetry { top: 10px; right: 10px; width: 168px; padding: 5px 9px 6px; }
+    #telemetry .tele-secondary { display: none; }
+    #hint { font-size: 9px; padding: 4px 8px; bottom: 10px; left: 10px; max-width: 60vw; }
     #panel { padding: 14px; }
-    #handPreview { right: 8px; bottom: 8px; }
+    #handPreview { right: 10px; bottom: 10px; padding: 5px; }
     #handPreview canvas { width: 140px; height: 105px; }
   }
 </style>
@@ -135,6 +319,14 @@
 <body>
   <canvas id="cosmos"></canvas>
   <div id="overlay"></div>
+
+  <div id="hudFrame" aria-hidden="true">
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+  </div>
+  <div id="bootScan" aria-hidden="true"></div>
 
   <div id="mobileGate">
     <div class="gate-card">
@@ -147,28 +339,59 @@
 
   <div id="hud">
     <div class="hud-panel">
-      <p class="title">Starmap</p>
+      <div class="hud-header">
+        <p class="title">Starmap</p>
+        <span class="hud-mod">NAV // 01</span>
+      </div>
       <p class="sub" id="rootLabel">Scanning…</p>
       <input id="search" type="text" placeholder="Search filenames…" />
       <div id="stats"></div>
-      <button id="soundToggle">🔈 Music: off</button>
-      <button id="handToggle">🖐️ Gestures: off</button>
-      <button id="helpToggle">❔ Help</button>
+      <button id="soundToggle">[○] AUDIO: OFF</button>
+      <button id="handToggle">[○] GESTURES: OFF</button>
+      <button id="helpToggle">[?] HUD GUIDE</button>
     </div>
     <div class="hud-panel">
-      <p class="title" style="font-size:10px;">Legend / extensions</p>
+      <div class="hud-header">
+        <p class="title" style="font-size:9.5px;">Spectral Key</p>
+        <span class="hud-mod">SPEC // 02</span>
+      </div>
       <div id="legend"></div>
     </div>
   </div>
 
-  <div id="hint">Scroll to zoom · drag to pan · Shift+drag to rotate · drag a particle to pin it · click for details/diff · click the bottom compass to reset rotation · drag the wide arc below it to time-travel through commits · warped grid = gravity well · visible jitter = touched by the latest commit</div>
+  <div id="telemetry" class="hud-panel">
+    <div class="hud-header">
+      <span style="display:flex;align-items:center;gap:6px;">
+        <span class="status-dot" id="teleDot"></span>
+        <span class="hud-mod" style="color:var(--accent);">TELEMETRY</span>
+      </span>
+      <span class="tele-badge" id="teleMode">LIVE</span>
+    </div>
+    <div class="tele-grid">
+      <span class="tele-k tele-secondary">CAM</span><span class="tele-v tele-secondary" id="teleCam">0 / 0</span>
+      <span class="tele-k tele-secondary">PTR</span><span class="tele-v tele-secondary" id="telePtr">-- / --</span>
+      <span class="tele-k">ZOOM</span><span class="tele-v" id="teleZoom">100%</span>
+      <span class="tele-k">HDG</span><span class="tele-v" id="teleHdg">000°</span>
+      <span class="tele-k tele-secondary">LOCK</span><span class="tele-v tele-secondary" id="teleLock">NONE</span>
+    </div>
+  </div>
+
+  <div id="hint">Scroll to zoom · drag to pan · Shift+drag to rotate · drag a particle to pin it · double-click for dossier/diff · click bottom compass to reset heading · drag outer arc to time-travel commits · warped grid = gravity well · jitter = touched by latest commit</div>
 
   <div id="handPreview" class="hud-panel">
+    <div class="hud-header" style="margin-bottom:5px;padding-bottom:4px;">
+      <span class="hud-mod">OPTIC // 03</span>
+      <span class="status-dot"></span>
+    </div>
     <canvas id="handCanvas" width="220" height="165"></canvas>
   </div>
 
   <div id="panel">
-    <button class="close" id="closePanel">✕</button>
+    <button class="close" id="closePanel">x</button>
+    <div class="panel-header-tag">
+      <span class="status-dot amber"></span>
+      <span>TARGET DOSSIER // FILE TELEMETRY</span>
+    </div>
     <h2 id="panelTitle"></h2>
     <div class="meta" id="panelMeta"></div>
     <div id="panelBody"></div>

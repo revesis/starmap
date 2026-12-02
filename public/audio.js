@@ -8,6 +8,8 @@
   let drone = null;
   let droneFilter = null;
   let voices = [];
+  let hudSynth = null;
+  let lastHoverSoundAt = 0;
 
   const SCALE = ['C3', 'D3', 'E3', 'G3', 'A3', 'C4', 'D4', 'E4', 'G4', 'A4', 'C5', 'D5', 'E5', 'G5', 'A5'];
   const VOICE_COUNT = 24;
@@ -48,6 +50,12 @@
     droneFilter = new Tone.Filter(260, 'lowpass').toDestination();
     drone.connect(droneFilter);
     drone.volume.value = -60; // near-silent at start; updateEntropy raises it based on the entropy value
+
+    hudSynth = new Tone.Synth({
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.004, decay: 0.045, sustain: 0, release: 0.03 },
+    }).toDestination();
+    hudSynth.volume.value = -24;
 
     ensureVoices();
     ready = true;
@@ -121,5 +129,46 @@
     }
   }
 
-  window.CosmosAudio = { init, setEnabled, pluck: pluckNode, updateEntropy, updateAmbient };
+  function uiHover() {
+    if (!ready || !hudSynth || Tone.Destination.mute) return;
+    const now = performance.now();
+    if (now - lastHoverSoundAt < 90) return;
+    lastHoverSoundAt = now;
+    try {
+      hudSynth.triggerAttackRelease('C6', '64n');
+    } catch {
+      // ignore occasional audio scheduling glitches
+    }
+  }
+
+  function uiLock() {
+    if (!ready || !hudSynth || Tone.Destination.mute) return;
+    try {
+      const t = Tone.now();
+      hudSynth.triggerAttackRelease('G5', '64n', t);
+      hudSynth.triggerAttackRelease('D6', '64n', t + 0.045);
+    } catch {
+      // ignore occasional audio scheduling glitches
+    }
+  }
+
+  function uiPanel(open) {
+    if (!ready || !hudSynth || Tone.Destination.mute) return;
+    try {
+      hudSynth.triggerAttackRelease(open ? 'A5' : 'E5', '32n');
+    } catch {
+      // ignore occasional audio scheduling glitches
+    }
+  }
+
+  window.CosmosAudio = {
+    init,
+    setEnabled,
+    pluck: pluckNode,
+    updateEntropy,
+    updateAmbient,
+    uiHover,
+    uiLock,
+    uiPanel,
+  };
 })();

@@ -15,6 +15,16 @@
   const handToggleEl = document.getElementById('handToggle');
   const handPreviewEl = document.getElementById('handPreview');
   const handCanvasEl = document.getElementById('handCanvas');
+  const teleDotEl = document.getElementById('teleDot');
+  const teleModeEl = document.getElementById('teleMode');
+  const teleCamEl = document.getElementById('teleCam');
+  const telePtrEl = document.getElementById('telePtr');
+  const teleZoomEl = document.getElementById('teleZoom');
+  const teleHdgEl = document.getElementById('teleHdg');
+  const teleLockEl = document.getElementById('teleLock');
+  let pointerScreen = null;
+  let lastHoveredId = null;
+  let lastTelemetryAt = 0;
   let handsEnabled = false;
   let handCursor = null; // { x, y } normalized 0..1, from camera hand tracking
   let handLandmarks = []; // 21 key points per hand (mirrored, normalized 0..1), drawn on the main canvas
@@ -1040,20 +1050,13 @@
     }
     ctx.shadowBlur = 0;
 
-    // Labels: only for the hovered/selected particle, not every particle once zoomed in — draws
-    // at most two text calls a frame regardless of node count, and reads as a direct response to
-    // pointing at or clicking a particle rather than name clutter filling the screen.
+    // Target lock reticles: only for hovered/selected particles (at most two nodes per frame)
     if (hoveredId || selectedId) {
-      ctx.font = '11px sans-serif';
-      ctx.fillStyle = 'rgba(230,230,240,0.85)';
       for (const n of nodes) {
         if (n.id !== hoveredId && n.id !== selectedId) continue;
         if (nodePresence(n, t * 1000) <= 0) continue;
         if (isHistoryHidden(n)) continue;
-        const [sx, sy] = worldToScreen(n.x, n.y);
-        const r = n.radius * view.scale;
-        if (sx < -50 || sy < -50 || sx > canvas.width / devicePixelRatio + 50) continue;
-        ctx.fillText(n.id, sx + r + 3, sy + 3);
+        drawTargetReticle(n, t, n.id === selectedId);
       }
     }
 
@@ -1107,6 +1110,126 @@
     drawRulers();
     drawCompassDial();
     drawTimeArc();
+    updateTelemetry();
+  }
+
+  function drawTargetReticle(n, t, isSelected) {
+    const [sx, sy] = worldToScreen(n.x, n.y);
+    const r = Math.max(n.radius * view.scale, 1.4) * nodePresence(n, t * 1000);
+    if (sx < -60 || sy < -60 || sx > cssW + 60 || sy > cssH + 60) return;
+
+    const accent = isSelected ? '255, 179, 71' : '109, 240, 255';
+    const reticleR = Math.max(r + 10, 16);
+    const rot = t * (isSelected ? -0.55 : 0.7);
+
+    // Rotating 4-segment orbital lock ring
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(rot);
+    ctx.strokeStyle = `rgba(${accent}, ${isSelected ? 0.9 : 0.72})`;
+    ctx.lineWidth = isSelected ? 1.5 : 1.1;
+    for (let i = 0; i < 4; i++) {
+      const a0 = i * (Math.PI / 2) + 0.18;
+      const a1 = (i + 1) * (Math.PI / 2) - 0.18;
+      ctx.beginPath();
+      ctx.arc(0, 0, reticleR, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 4 cardinal inward lock ticks
+    ctx.strokeStyle = `rgba(${accent}, 0.85)`;
+    ctx.lineWidth = 1;
+    const tickIn = reticleR - 3;
+    const tickOut = reticleR + 4;
+    ctx.beginPath();
+    ctx.moveTo(sx - tickOut, sy); ctx.lineTo(sx - tickIn, sy);
+    ctx.moveTo(sx + tickIn, sy); ctx.lineTo(sx + tickOut, sy);
+    ctx.moveTo(sx, sy - tickOut); ctx.lineTo(sx, sy - tickIn);
+    ctx.moveTo(sx, sy + tickIn); ctx.lineTo(sx, sy + tickOut);
+    ctx.stroke();
+
+    // Angled callout leader line + compact tactical HUD tag
+    const dirX = sx > cssW * 0.68 ? -1 : 1;
+    const dirY = sy < 90 ? 1 : -1;
+    const elbowX = sx + dirX * (reticleR + 12);
+    const elbowY = sy + dirY * 14;
+
+    const isModified = displayTouched(n) || n.dirty;
+    const tagSuffix = isSelected ? ' [LOCK]' : (isModified ? ' [MOD]' : '');
+    const titleLine = n.label + tagSuffix;
+    const shortPath = n.id.length > 34 ? '…' + n.id.slice(-33) : n.id;
+    const subLine = `${(n.size / 1024).toFixed(1)} KB · DEG ${n.degree} · ${shortPath}`;
+
+    ctx.font = '11px "Share Tech Mono", monospace';
+    const w1 = ctx.measureText(titleLine).width;
+    ctx.font = '9.5px "Share Tech Mono", monospace';
+    const w2 = ctx.measureText(subLine).width;
+    const boxW = Math.max(w1, w2) + 16;
+    const boxH = 30;
+    const lineEndX = elbowX + dirX * boxW;
+
+    ctx.beginPath();
+    ctx.moveTo(sx + dirX * (reticleR * 0.72), sy + dirY * (reticleR * 0.72));
+    ctx.lineTo(elbowX, elbowY);
+    ctx.lineTo(lineEndX, elbowY);
+    ctx.strokeStyle = `rgba(${accent}, 0.65)`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const boxX = dirX > 0 ? elbowX : elbowX - boxW;
+    const boxY = dirY < 0 ? elbowY - boxH : elbowY;
+    ctx.fillStyle = 'rgba(5, 11, 20, 0.78)';
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = `rgba(${accent}, 0.38)`;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    ctx.textAlign = 'left';
+    ctx.font = '11px "Share Tech Mono", monospace';
+    ctx.fillStyle = isSelected || isModified ? 'rgba(255, 198, 110, 0.96)' : 'rgba(214, 245, 255, 0.96)';
+    ctx.fillText(titleLine, boxX + 8, boxY + 12);
+
+    ctx.font = '9.5px "Share Tech Mono", monospace';
+    ctx.fillStyle = 'rgba(130, 190, 205, 0.85)';
+    ctx.fillText(subLine, boxX + 8, boxY + 24);
+  }
+
+  function updateTelemetry() {
+    if (!teleZoomEl) return;
+    const now = performance.now();
+    if (now - lastTelemetryAt < 60) return;
+    lastTelemetryAt = now;
+
+    const isHistory = historySelected >= 0;
+    if (teleModeEl) {
+      teleModeEl.textContent = isHistory ? 'HISTORY' : 'LIVE';
+      teleModeEl.classList.toggle('amber', isHistory);
+    }
+    if (teleDotEl) {
+      teleDotEl.classList.toggle('amber', isHistory || draggingTime || Boolean(selectedId));
+    }
+    if (teleCamEl) {
+      teleCamEl.textContent = `${Math.round(view.x)} / ${Math.round(view.y)}`;
+    }
+    if (telePtrEl) {
+      if (pointerScreen) {
+        const [wx, wy] = screenToWorld(pointerScreen[0], pointerScreen[1]);
+        telePtrEl.textContent = `${Math.round(wx)} / ${Math.round(wy)}`;
+      } else {
+        telePtrEl.textContent = '-- / --';
+      }
+    }
+    teleZoomEl.textContent = `${Math.round(view.scale * 100)}%`;
+    if (teleHdgEl) {
+      const deg = Math.round(((-view.rotation * 180) / Math.PI + 360) % 360);
+      teleHdgEl.textContent = `${String(deg).padStart(3, '0')}°`;
+    }
+    if (teleLockEl) {
+      const targetId = selectedId || hoveredId;
+      const target = targetId ? nodeById.get(targetId) : null;
+      teleLockEl.textContent = target ? target.label : 'NONE';
+      teleLockEl.classList.toggle('locked', Boolean(selectedId));
+    }
   }
 
   // ---- Reference rulers: fixed in screen space, follow pan/zoom, unaffected by rotation (measures "distance from screen center") ----
@@ -1126,33 +1249,77 @@
     const pxStep = step * view.scale;
     if (!(pxStep > 0) || !isFinite(pxStep)) return;
 
-    ctx.strokeStyle = 'rgba(109,240,255,0.22)';
-    ctx.fillStyle = 'rgba(143,184,194,0.75)';
-    ctx.font = '9px sans-serif';
+    ctx.strokeStyle = 'rgba(109,240,255,0.12)';
     ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 0.5); ctx.lineTo(cssW, 0.5);
+    ctx.moveTo(0.5, 0); ctx.lineTo(0.5, cssH);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(109,240,255,0.24)';
+    ctx.fillStyle = 'rgba(143,184,194,0.75)';
+    ctx.font = '9px "Share Tech Mono", monospace';
 
     const centerX = cssW / 2;
     for (let k = Math.ceil(-centerX / pxStep); centerX + k * pxStep <= cssW; k++) {
       const x = centerX + k * pxStep;
-      if (x < 0) continue;
-      const tickH = k === 0 ? 14 : 8;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, tickH);
-      ctx.stroke();
-      if (k !== 0) ctx.fillText(String(Math.round(k * step)), x + 2, tickH + 8);
+      if (x >= 0) {
+        const tickH = k === 0 ? 15 : 8;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, tickH);
+        ctx.stroke();
+        if (k === 0) {
+          ctx.fillStyle = 'rgba(109,240,255,0.85)';
+          ctx.beginPath();
+          ctx.moveTo(x, tickH + 4);
+          ctx.lineTo(x - 3, tickH);
+          ctx.lineTo(x + 3, tickH);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = 'rgba(143,184,194,0.75)';
+        } else {
+          ctx.fillText(String(Math.round(k * step)), x + 3, tickH + 7);
+        }
+      }
+      const subX = x + pxStep * 0.5;
+      if (subX >= 0 && subX <= cssW) {
+        ctx.beginPath();
+        ctx.moveTo(subX, 0);
+        ctx.lineTo(subX, 4);
+        ctx.stroke();
+      }
     }
 
     const centerY = cssH / 2;
     for (let k = Math.ceil(-centerY / pxStep); centerY + k * pxStep <= cssH; k++) {
       const y = centerY + k * pxStep;
-      if (y < 0) continue;
-      const tickW = k === 0 ? 14 : 8;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(tickW, y);
-      ctx.stroke();
-      if (k !== 0) ctx.fillText(String(Math.round(k * step)), tickW + 2, y - 2);
+      if (y >= 0) {
+        const tickW = k === 0 ? 15 : 8;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(tickW, y);
+        ctx.stroke();
+        if (k === 0) {
+          ctx.fillStyle = 'rgba(109,240,255,0.85)';
+          ctx.beginPath();
+          ctx.moveTo(tickW + 4, y);
+          ctx.lineTo(tickW, y - 3);
+          ctx.lineTo(tickW, y + 3);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = 'rgba(143,184,194,0.75)';
+        } else {
+          ctx.fillText(String(Math.round(k * step)), tickW + 3, y - 2);
+        }
+      }
+      const subY = y + pxStep * 0.5;
+      if (subY >= 0 && subY <= cssH) {
+        ctx.beginPath();
+        ctx.moveTo(0, subY);
+        ctx.lineTo(4, subY);
+        ctx.stroke();
+      }
     }
   }
 
@@ -1171,28 +1338,49 @@
     const [cx, cy] = compassCenter();
     const R = COMPASS_RADIUS;
 
+    // Outer orbital dashed guide ring
+    ctx.save();
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, R + 6, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(109,240,255,0.2)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(-view.rotation);
-    ctx.strokeStyle = 'rgba(109,240,255,0.5)';
     ctx.lineWidth = 1;
-    for (let deg = 0; deg < 360; deg += 30) {
+    for (let deg = 0; deg < 360; deg += 10) {
       const a = (deg * Math.PI) / 180;
-      const inner = deg % 90 === 0 ? R - 8 : R - 5;
+      const isMajor = deg % 90 === 0;
+      const isMid = deg % 30 === 0;
+      const inner = isMajor ? R - 9 : (isMid ? R - 6 : R - 3);
+      ctx.strokeStyle = isMajor ? 'rgba(109,240,255,0.72)' : (isMid ? 'rgba(109,240,255,0.42)' : 'rgba(109,240,255,0.18)');
       ctx.beginPath();
       ctx.moveTo(Math.sin(a) * inner, -Math.cos(a) * inner);
       ctx.lineTo(Math.sin(a) * R, -Math.cos(a) * R);
       ctx.stroke();
     }
-    ctx.fillStyle = 'rgba(109,240,255,0.9)';
-    ctx.font = '9px sans-serif';
+    ctx.font = '8.5px "Share Tech Mono", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('N', 0, -R + 12);
+    ctx.fillStyle = 'rgba(255,179,71,0.95)';
+    ctx.fillText('N', 0, -R + 14);
+    ctx.fillStyle = 'rgba(109,240,255,0.45)';
+    ctx.fillText('E', R - 13, 3);
+    ctx.fillText('S', 0, R - 10);
+    ctx.fillText('W', -R + 13, 3);
     ctx.restore();
 
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(109,240,255,0.25)';
+    ctx.strokeStyle = 'rgba(109,240,255,0.3)';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, R - 12, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(109,240,255,0.14)';
     ctx.stroke();
 
     // A fixed small triangle at the top: the reference point for the current screen orientation
@@ -1201,17 +1389,17 @@
     ctx.lineTo(cx - 4, cy - R + 2);
     ctx.lineTo(cx + 4, cy - R + 2);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(109,240,255,0.9)';
+    ctx.fillStyle = 'rgba(109,240,255,0.95)';
     ctx.fill();
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(214,245,255,0.9)';
-    ctx.font = '10px sans-serif';
-    ctx.fillText(Math.round(view.scale * 100) + '%', cx, cy - 2);
-    ctx.fillStyle = 'rgba(143,184,194,0.85)';
-    ctx.font = '9px sans-serif';
+    ctx.fillStyle = 'rgba(214,245,255,0.95)';
+    ctx.font = '10px "Share Tech Mono", monospace';
+    ctx.fillText(Math.round(view.scale * 100) + '%', cx, cy - 1);
+    ctx.fillStyle = 'rgba(143,184,194,0.88)';
+    ctx.font = '8.5px "Share Tech Mono", monospace';
     const deg = Math.round(((-view.rotation * 180) / Math.PI + 360) % 360);
-    ctx.fillText(deg + '°', cx, cy + 10);
+    ctx.fillText('HDG ' + String(deg).padStart(3, '0') + '°', cx, cy + 10);
     ctx.textAlign = 'left';
   }
 
@@ -1279,23 +1467,42 @@
     if (!gitRepo) return;
     const [cx, cy] = timeArcCenter();
     const R = timeArcRadius();
+    const isHistory = historySelected >= 0;
+    const arcAccent = isHistory ? '255,179,71' : '109,240,255';
+
+    // Outer faint guide rail
+    ctx.beginPath();
+    ctx.arc(cx, cy, R + 5, ARCH_MIN_THETA, ARCH_MAX_THETA);
+    ctx.strokeStyle = `rgba(${arcAccent},0.16)`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
     ctx.beginPath();
     ctx.arc(cx, cy, R, ARCH_MIN_THETA, ARCH_MAX_THETA);
-    ctx.strokeStyle = 'rgba(214,245,255,0.22)';
+    ctx.strokeStyle = isHistory ? 'rgba(255,179,71,0.45)' : 'rgba(214,245,255,0.24)';
     ctx.lineWidth = 2;
     ctx.stroke();
+
+    // Endpoint caps
+    for (const endTheta of [ARCH_MIN_THETA, ARCH_MAX_THETA]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(endTheta) * (R - 5), cy + Math.sin(endTheta) * (R - 5));
+      ctx.lineTo(cx + Math.cos(endTheta) * (R + 6), cy + Math.sin(endTheta) * (R + 6));
+      ctx.strokeStyle = `rgba(${arcAccent},0.5)`;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
 
     // Tick marks: one per loaded commit, distinct from the compass's heading-needle look
     for (let i = 0; i < historyWindow.length; i++) {
       const a = angleForTime(historyWindow[i].time);
       const isSel = i === historySelected;
-      const inner = R - (isSel ? 10 : 6);
-      const outer = R + (isSel ? 4 : 0);
+      const inner = R - (isSel ? 11 : 6);
+      const outer = R + (isSel ? 5 : 0);
       ctx.beginPath();
       ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
       ctx.lineTo(cx + Math.cos(a) * outer, cy + Math.sin(a) * outer);
-      ctx.strokeStyle = isSel ? 'rgba(255,255,255,0.9)' : 'rgba(109,240,255,0.45)';
+      ctx.strokeStyle = isSel ? 'rgba(255,179,71,0.98)' : 'rgba(109,240,255,0.42)';
       ctx.lineWidth = isSel ? 2 : 1;
       ctx.stroke();
     }
@@ -1304,29 +1511,29 @@
     const [hx, hy] = timeHandlePoint(currentTimeTheta());
     const handleR = draggingTime ? 9 : 7;
     ctx.beginPath();
-    ctx.arc(hx, hy, handleR + 4, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(109,240,255,0.15)';
+    ctx.arc(hx, hy, handleR + 5, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(${arcAccent},0.18)`;
     ctx.fill();
     ctx.beginPath();
     ctx.arc(hx, hy, handleR, 0, Math.PI * 2);
-    ctx.fillStyle = historySelected === -1 ? 'rgba(255,255,255,0.95)' : 'rgba(109,240,255,0.85)';
+    ctx.fillStyle = isHistory ? 'rgba(255,179,71,0.95)' : 'rgba(255,255,255,0.95)';
     ctx.fill();
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(214,245,255,0.9)';
+    ctx.strokeStyle = isHistory ? 'rgba(255,224,170,0.95)' : 'rgba(109,240,255,0.9)';
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.font = '9px sans-serif';
+    ctx.font = '9.5px "Share Tech Mono", monospace';
     if (historySelected >= 0 && historyWindow[historySelected]) {
       const c = historyWindow[historySelected];
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.fillText(c.sha.slice(0, 7) + ' · ' + new Date(c.time).toLocaleDateString(), cx, cy - R - 8);
+      ctx.fillStyle = 'rgba(255,179,71,0.95)';
+      ctx.fillText('HIST // ' + c.sha.slice(0, 7) + ' · ' + new Date(c.time).toLocaleDateString(), cx, cy - R - 10);
     } else if (draggingTime && historyLoading) {
       ctx.fillStyle = 'rgba(143,184,194,0.85)';
-      ctx.fillText('loading history…', cx, cy - R - 8);
+      ctx.fillText('LOADING HISTORY…', cx, cy - R - 10);
     } else {
-      ctx.fillStyle = 'rgba(143,184,194,0.6)';
-      ctx.fillText('drag the outer arc to time-travel', cx, cy - R - 8);
+      ctx.fillStyle = 'rgba(143,184,194,0.65)';
+      ctx.fillText('TIMELINE ARC // DRAG TO TIME-TRAVEL', cx, cy - R - 10);
     }
     ctx.textAlign = 'left';
   }
@@ -1515,25 +1722,25 @@
   });
 
   window.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    pointerScreen = [sx, sy];
+
     const ddx = e.clientX - lastMouse[0];
     const ddy = e.clientY - lastMouse[1];
     if (Math.abs(ddx) > 2 || Math.abs(ddy) > 2) dragMoved = true;
 
     if (draggingTime) {
-      const rect = canvas.getBoundingClientRect();
-      handleTimeDrag(e.clientX - rect.left, e.clientY - rect.top);
+      handleTimeDrag(sx, sy);
     } else if (dragNode) {
-      const rect = canvas.getBoundingClientRect();
-      const [wx, wy] = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      const [wx, wy] = screenToWorld(sx, sy);
       dragNode.x = wx;
       dragNode.y = wy;
       dragNode.vx = 0;
       dragNode.vy = 0;
     } else if (dragging && e.shiftKey) {
       // Shift+drag = rotate the view around the point under the mouse (that world point stays under the cursor)
-      const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
       const [wx, wy] = screenToWorld(sx, sy);
       view.rotation += ddx * 0.006;
       const [nwx, nwy] = screenToWorld(sx, sy);
@@ -1544,12 +1751,21 @@
       view.x -= worldDx;
       view.y -= worldDy;
     } else {
-      const rect = canvas.getBoundingClientRect();
-      const hit = pickNode(e.clientX - rect.left, e.clientY - rect.top);
+      const hit = pickNode(sx, sy);
       hoveredId = hit ? hit.id : null;
+      if (hoveredId && hoveredId !== lastHoveredId && audioEnabled) {
+        window.CosmosAudio && window.CosmosAudio.uiHover && window.CosmosAudio.uiHover();
+      }
+      lastHoveredId = hoveredId;
       canvas.style.cursor = hit ? 'pointer' : 'grab';
     }
     lastMouse = [e.clientX, e.clientY];
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    pointerScreen = null;
+    hoveredId = null;
+    lastHoveredId = null;
   });
 
   window.addEventListener('mouseup', (e) => {
@@ -1723,16 +1939,23 @@
   // trigger a network fetch and a sliding panel just from pointing at something.
   function highlightNode(n) {
     selectedId = n.id;
-    if (audioEnabled) window.CosmosAudio && window.CosmosAudio.pluck(n);
+    if (audioEnabled && window.CosmosAudio) {
+      window.CosmosAudio.pluck(n);
+      if (window.CosmosAudio.uiLock) window.CosmosAudio.uiLock();
+    }
   }
 
   async function openNodeDetail(n) {
     selectedId = n.id;
-    if (audioEnabled) window.CosmosAudio && window.CosmosAudio.pluck(n);
+    if (audioEnabled && window.CosmosAudio) {
+      window.CosmosAudio.pluck(n);
+      if (window.CosmosAudio.uiPanel) window.CosmosAudio.uiPanel(true);
+    }
     panelTitle.textContent = n.label;
-    panelMeta.textContent = `${n.id} · ${(n.size / 1024).toFixed(1)} KB · degree ${n.degree}${gitRepo ? (n.touched ? ' · touched by the latest commit' : ' · not in the latest commit') : ''}`;
+    panelMeta.textContent = `${n.id}  //  ${(n.size / 1024).toFixed(1)} KB  //  DEG ${n.degree}${gitRepo ? (n.touched ? '  //  STATUS: MODIFIED' : '  //  STATUS: NOMINAL') : ''}`;
     panelBody.innerHTML = '<p class="sub">Loading…</p>';
     panel.classList.add('open');
+    document.body.classList.add('panel-open');
 
     if (!gitRepo) {
       const res = await fetch('/api/file?file=' + encodeURIComponent(n.id));
@@ -1753,7 +1976,11 @@
 
   document.getElementById('closePanel').addEventListener('click', () => {
     panel.classList.remove('open');
+    document.body.classList.remove('panel-open');
     selectedId = null;
+    if (audioEnabled && window.CosmosAudio && window.CosmosAudio.uiPanel) {
+      window.CosmosAudio.uiPanel(false);
+    }
   });
 
   searchEl.addEventListener('input', () => {
@@ -1803,21 +2030,21 @@
   // ---- Music: off by default, only requests audio permission on click (browsers require a user gesture) ----
   soundToggleEl.addEventListener('click', async () => {
     if (!audioEnabled) {
-      soundToggleEl.textContent = '…starting audio';
+      soundToggleEl.textContent = '…INITIALIZING AUDIO';
       try {
         await window.CosmosAudio.init();
         audioEnabled = true;
         window.CosmosAudio.setEnabled(true);
         window.CosmosAudio.updateEntropy(avgEntropy);
-        soundToggleEl.textContent = '🔊 Music: on';
+        soundToggleEl.textContent = '[●] AUDIO: ON';
         soundToggleEl.classList.add('on');
       } catch {
-        soundToggleEl.textContent = '🔈 Music: off (unavailable)';
+        soundToggleEl.textContent = '[○] AUDIO: UNAVAILABLE';
       }
     } else {
       audioEnabled = false;
       window.CosmosAudio.setEnabled(false);
-      soundToggleEl.textContent = '🔈 Music: off';
+      soundToggleEl.textContent = '[○] AUDIO: OFF';
       soundToggleEl.classList.remove('on');
     }
   });
@@ -1834,7 +2061,7 @@
   const DOUBLE_PINCH_WINDOW = 450; // two pinches count as a double pinch if closer together than this (ms)
   handToggleEl.addEventListener('click', async () => {
     if (!handsEnabled) {
-      handToggleEl.textContent = '…starting camera';
+      handToggleEl.textContent = '…INITIALIZING OPTICS';
       try {
         await window.CosmosHands.start({
           overlayCanvas: handCanvasEl,
@@ -1886,7 +2113,10 @@
               lastPinchId = null;
             } else {
               selectedId = hit.id;
-              if (audioEnabled) window.CosmosAudio && window.CosmosAudio.pluck(hit);
+              if (audioEnabled && window.CosmosAudio) {
+                window.CosmosAudio.pluck(hit);
+                if (window.CosmosAudio.uiLock) window.CosmosAudio.uiLock();
+              }
               lastPinchId = hit.id;
               lastPinchTime = now;
             }
@@ -1894,10 +2124,10 @@
         });
         handsEnabled = true;
         handPreviewEl.classList.add('show');
-        handToggleEl.textContent = '🖐️ Gestures: on';
+        handToggleEl.textContent = '[●] GESTURES: ON';
         handToggleEl.classList.add('on');
       } catch {
-        handToggleEl.textContent = '🖐️ Gestures: off (unavailable)';
+        handToggleEl.textContent = '[○] GESTURES: UNAVAILABLE';
       }
       // The camera permission dialog can drop the page out of fullscreen/landscape on mobile
       // browsers, whether or not permission was granted — re-apply it either way.
@@ -1908,7 +2138,7 @@
       handCursor = null;
       handLandmarks = [];
       handPreviewEl.classList.remove('show');
-      handToggleEl.textContent = '🖐️ Gestures: off';
+      handToggleEl.textContent = '[○] GESTURES: OFF';
       handToggleEl.classList.remove('on');
     }
   });
@@ -1924,9 +2154,11 @@
   let idleTimer = null;
   function wake() {
     hudEl.classList.remove('idle');
+    document.body.classList.remove('hud-idle');
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       hudEl.classList.add('idle');
+      document.body.classList.add('hud-idle');
     }, 3200);
   }
   ['mousemove', 'mousedown', 'wheel', 'keydown'].forEach((evt) =>
